@@ -125,8 +125,10 @@ final class AgentAwakeApp: NSObject, NSApplicationDelegate {
 
     @objc private func showPowerStatus() {
         do {
-            let status = try powerController.powerStatus()
-            showAlert(title: "Agent Awake", message: status)
+            let status = try powerController.powerStatusSummary(
+                autoStopStatus: autoStopStatusText()
+            )
+            showAlert(title: "Power Status", message: status)
         } catch {
             showError(error)
         }
@@ -289,6 +291,19 @@ final class AgentAwakeApp: NSObject, NSApplicationDelegate {
         return "Auto Stop: \(formatDuration(seconds: selectedAutoStopSeconds))"
     }
 
+    private func autoStopStatusText() -> String {
+        if let activeUntil {
+            let remaining = max(0, Int(activeUntil.timeIntervalSinceNow))
+            return "Active, stops in \(formatDuration(seconds: remaining))"
+        }
+
+        guard let selectedAutoStopSeconds else {
+            return "Never"
+        }
+
+        return "Selected: \(formatDuration(seconds: selectedAutoStopSeconds))"
+    }
+
     private func formatDuration(seconds: Int) -> String {
         let minutes = max(1, Int(ceil(Double(seconds) / 60.0)))
         if minutes < 60 {
@@ -445,6 +460,31 @@ final class PowerController {
 
     func powerStatus() throws -> String {
         try run(command: "/usr/bin/pmset", arguments: ["-g", "assertions"])
+    }
+
+    func powerStatusSummary(autoStopStatus: String) throws -> String {
+        let status = try powerStatus()
+        let agentSystemAssertion = status.contains("AgentAwake is keeping local agents running")
+        let agentDisplayAssertion = status.contains("AgentAwake is keeping the display awake")
+        let caffeineAssertion = status.contains("(Caffeine)") || status.contains("Caffeine prevents sleep")
+
+        var lines: [String] = [
+            "Agent Mode: \(isAwakeModeEnabled ? "On" : "Off")",
+            "Display Awake: \(isDisplayAwakeModeEnabled ? "On" : "Off")",
+            "Closed-Lid Mode: \(isClosedLidModeEnabled ? "On" : "Off")",
+            "Auto Stop: \(autoStopStatus)",
+            "",
+            "macOS Assertions:",
+            "System idle sleep: \(agentSystemAssertion ? "Held by Agent Awake" : "Not held by Agent Awake")",
+            "Display sleep: \(agentDisplayAssertion ? "Held by Agent Awake" : "Not held by Agent Awake")"
+        ]
+
+        if caffeineAssertion {
+            lines.append("")
+            lines.append("Caffeine is still keeping the display awake. Turn on Display Awake in Agent Awake, then quit Caffeine if you want one app.")
+        }
+
+        return lines.joined(separator: "\n")
     }
 
     private func createAssertion(type: CFString, reason: String) throws -> IOPMAssertionID {
