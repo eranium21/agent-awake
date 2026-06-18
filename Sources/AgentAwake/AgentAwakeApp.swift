@@ -76,6 +76,14 @@ final class AgentAwakeApp: NSObject, NSApplicationDelegate {
                 try powerController.disableClosedLidMode()
                 stopAutoTimerIfIdle()
             } else {
+                guard try powerController.isRunningOnACPower() else {
+                    showAlert(
+                        title: "Connect Power",
+                        message: "Closed-Lid Mode requires AC power. This keeps the riskiest mode short, explicit, and less likely to drain the battery while the Mac is closed."
+                    )
+                    return
+                }
+
                 guard confirmClosedLidMode() else {
                     return
                 }
@@ -144,7 +152,7 @@ final class AgentAwakeApp: NSObject, NSApplicationDelegate {
 
             Display Awake keeps the screen on, similar to Caffeine-style apps.
 
-            Closed-Lid Mode is an explicit admin-gated mode for short sessions where the Mac should keep running with the lid closed. It always uses an auto-stop timer and tries to restore normal sleep on quit.
+            Closed-Lid Mode is an explicit admin-gated mode for short AC-powered sessions where the Mac should keep running with the lid closed. It always uses an auto-stop timer and tries to restore normal sleep on quit.
             """
         )
     }
@@ -479,6 +487,11 @@ final class PowerController {
 
     func powerStatus() throws -> String {
         try run(command: "/usr/bin/pmset", arguments: ["-g", "assertions"])
+    }
+
+    func isRunningOnACPower() throws -> Bool {
+        let batteryStatus = try run(command: "/usr/bin/pmset", arguments: ["-g", "batt"])
+        return batteryStatus.contains("AC Power")
     }
 
     func powerStatusSummary(autoStopStatus: String) throws -> String {

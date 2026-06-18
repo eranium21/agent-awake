@@ -4,11 +4,13 @@ Agent Awake is a small macOS menu bar app for keeping local coding agents, scrip
 
 It is built for the practical problem of leaving agents to work while you step away from the keyboard. It can prevent normal idle sleep, keep the display awake, and, when explicitly enabled, keep a Mac running for a short timed session while the lid is closed.
 
+![Agent Awake menu preview](docs/assets/menu-preview.png)
+
 ## Features
 
 - **Agent Mode** prevents idle system sleep using a macOS IOKit power assertion. Use this when terminal agents, local development servers, build jobs, imports, or sync scripts should keep running while you are away.
 - **Display Awake** prevents display sleep using a separate IOKit assertion. It replaces the common Caffeine-style workflow when you simply want the screen to stay on.
-- **Closed-Lid Mode** enables `pmset -a disablesleep 1` through a macOS administrator prompt. This is for short, explicit sessions where the Mac should continue running even when the lid is closed.
+- **Closed-Lid Mode** enables `pmset -a disablesleep 1` through a macOS administrator prompt. This is for short, explicit AC-powered sessions where the Mac should continue running even when the lid is closed.
 - **Auto Stop** defaults to 30 minutes. You can choose 1, 2, or 4 hours, or choose Never for normal Agent Mode and Display Awake.
 - **Closed-lid safety timer** always uses a timer. If no timer is selected, it falls back to 30 minutes and also installs a privileged restore timer.
 - **Restore on quit** releases app-held power assertions and attempts to restore normal sleep settings when the app exits.
@@ -22,11 +24,11 @@ It is built for the practical problem of leaving agents to work while you step a
 | --- | --- | --- | --- |
 | Agent Mode | Prevents normal idle system sleep | No | Uses selected Auto Stop, default 30m |
 | Display Awake | Keeps the display awake | No | Uses selected Auto Stop, default 30m |
-| Closed-Lid Mode | Disables sleep with `pmset -a disablesleep 1` | Yes | Always timed, default 30m |
+| Closed-Lid Mode | Disables sleep with `pmset -a disablesleep 1` | Yes, and AC power | Always timed, default 30m |
 
 ## Safety
 
-Closed-Lid Mode is intentionally explicit because a closed MacBook has reduced cooling. Use it only for short periods, keep the Mac ventilated, and avoid carrying it in a confined bag while it is hot or doing heavy work.
+Closed-Lid Mode is intentionally explicit because a closed MacBook has reduced cooling. It requires AC power, uses a timer, and shows a warning before enabling. Use it only for short periods, keep the Mac ventilated, and avoid carrying it in a confined bag while it is hot or doing heavy work.
 
 If anything goes wrong while Closed-Lid Mode is enabled, restore normal sleep manually:
 
@@ -69,7 +71,11 @@ open "dist/Agent Awake.app"
 
 Agent Awake is a menu bar app. It does not open a normal window. Look for the bolt icon in the macOS menu bar.
 
+This repository currently ships source code only. Public signed and notarized release builds are on the roadmap.
+
 ## Icons
+
+![Agent Awake app icon](Resources/AppIcon.iconset/icon_128x128.png)
 
 The menu bar icon is drawn in AppKit as a template image so macOS can tint it correctly.
 
@@ -125,12 +131,9 @@ The difference is the agent-focused workflow:
 
 ## Roadmap
 
-- Make the repository public after final privacy and safety review
 - Signed and notarized release builds
-- Screenshots in the README
 - Launch-at-login toggle
 - Startup detection for a lingering `disablesleep` setting
-- Optional AC-power-only requirement for Closed-Lid Mode
 - Shorter preset timers such as 10 and 15 minutes
 
 ## License
