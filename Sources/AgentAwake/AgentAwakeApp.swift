@@ -134,6 +134,21 @@ final class AgentAwakeApp: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func showAbout() {
+        showAlert(
+            title: "About Agent Awake",
+            message: """
+            Agent Awake is a small macOS menu bar app for keeping local agents and long-running jobs alive.
+
+            Agent Mode prevents idle system sleep so terminal agents, scripts, and background work can continue.
+
+            Display Awake keeps the screen on, similar to Caffeine-style apps.
+
+            Closed-Lid Mode is an explicit admin-gated mode for short sessions where the Mac should keep running with the lid closed. It always uses an auto-stop timer and tries to restore normal sleep on quit.
+            """
+        )
+    }
+
     @objc private func quit() {
         NSApp.terminate(nil)
     }
@@ -213,6 +228,10 @@ final class AgentAwakeApp: NSObject, NSApplicationDelegate {
         let powerStatusItem = NSMenuItem(title: "Show Power Status", action: #selector(showPowerStatus), keyEquivalent: "")
         powerStatusItem.target = self
         menu.addItem(powerStatusItem)
+
+        let aboutItem = NSMenuItem(title: "About Agent Awake", action: #selector(showAbout), keyEquivalent: "")
+        aboutItem.target = self
+        menu.addItem(aboutItem)
 
         menu.addItem(.separator())
 
