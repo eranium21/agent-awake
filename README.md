@@ -125,6 +125,7 @@ The difference is the agent-focused workflow:
 
 ## Roadmap
 
+- Make the repository public after final privacy and safety review
 - Signed and notarized release builds
 - Screenshots in the README
 - Launch-at-login toggle

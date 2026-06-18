@@ -524,7 +524,7 @@ final class PowerController {
 
     private func setDisableSleep(_ disabled: Bool, fallbackSeconds: Int? = nil) throws {
         let command: String
-        let pidFile = "/tmp/com.frontira.agent-awake.restore.pid"
+        let pidFile = "/tmp/io.github.eranium21.agent-awake.restore.pid"
 
         if disabled {
             let seconds = max(60, fallbackSeconds ?? 2 * 60 * 60)
