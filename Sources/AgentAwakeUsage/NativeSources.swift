@@ -41,7 +41,7 @@ enum ClaudeStatusLineSource {
             provider: .claude, account: aliases.account, workspace: aliases.workspace, machine: aliases.machine,
             source: .native,
             confidence: policy.confidence(observedAt: nil, windows: windows, identityVerified: false),
-            observedAt: nil, windows: windows
+            observedAt: nil, windows: windows.isEmpty ? nil : windows
         )
     }
 }
@@ -92,12 +92,11 @@ enum CodexRolloutSource {
            let amount = credits.balance.flatMap(Double.init), amount.isFinite {
             balances = [UsageBalance(kind: .usage, amount: amount, unit: "credits")]
         }
-        let resolved = UsageWindow.resolvingConflicts(windows)
         return UsageObservation(
             provider: .codex, account: aliases.account, workspace: aliases.workspace, machine: aliases.machine,
             source: .native,
-            confidence: policy.confidence(observedAt: observedAt, windows: resolved, identityVerified: false),
-            observedAt: observedAt, windows: resolved, balances: balances
+            confidence: policy.confidence(observedAt: observedAt, windows: windows, identityVerified: false),
+            observedAt: observedAt, windows: UsageWindow.resolvingConflicts(windows).windows, balances: balances
         )
     }
 

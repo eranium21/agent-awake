@@ -56,7 +56,9 @@ public struct UsageObservation: Codable, Equatable, Sendable {
     public var confidence: UsageConfidence
     /// When the source measured the values. This is never the collection time.
     public var observedAt: Date?
-    public var windows: [UsageWindow]
+    /// Omitted when unknown. An empty array means the source is known to have no limits.
+    public var windows: [UsageWindow]?
+    /// Every usable reset. An empty array means there are none.
     public var resets: [UsageReset]?
     public var balances: [UsageBalance]?
 }
@@ -67,6 +69,7 @@ public enum UsageError: Error, Equatable, CustomStringConvertible {
     case invalidInput(String)
     case invalidAlias(field: String)
     case noObservation
+    case notTransportable(record: Int, reason: String)
 
     // Messages never include input values or paths: they could contain private data.
     public var description: String {
@@ -81,6 +84,8 @@ public enum UsageError: Error, Equatable, CustomStringConvertible {
             return "Invalid \(field) alias: use 1-24 lowercase letters, digits, or hyphens, starting with a letter or digit."
         case .noObservation:
             return "The input contains no Claude or Codex usage observation."
+        case .notTransportable(let record, let reason):
+            return "Record \(record) cannot be exported as transport: \(reason). Nothing was exported."
         }
     }
 }
@@ -169,11 +174,18 @@ extension UsageWindow {
     }
 
     /// Collapses identical windows and drops a scope whose readings contradict each other.
-    static func resolvingConflicts(_ windows: [UsageWindow]) -> [UsageWindow] {
-        UsageScope.allCases.compactMap { scope in
+    /// No remaining window means unknown, because the source did not say that there are none.
+    static func resolvingConflicts(_ windows: [UsageWindow]) -> (windows: [UsageWindow]?, hasConflict: Bool) {
+        var hasConflict = false
+        let resolved = UsageScope.allCases.compactMap { scope -> UsageWindow? in
             let matches = windows.filter { $0.scope == scope }
-            guard let first = matches.first, matches.allSatisfy({ $0 == first }) else { return nil }
+            guard let first = matches.first else { return nil }
+            guard matches.allSatisfy({ $0 == first }) else {
+                hasConflict = true
+                return nil
+            }
             return first
         }
+        return (resolved.isEmpty ? nil : resolved, hasConflict)
     }
 }

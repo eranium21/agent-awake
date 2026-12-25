@@ -8,17 +8,10 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "AgentAwake", targets: ["AgentAwake"]),
-        .executable(name: "agent-awake-usage", targets: ["agent-awake-usage"])
+        .executable(name: "agent-awake-usage", targets: ["agent-awake-usage"]),
+        .executable(name: "AgentAwake", targets: ["AgentAwake"])
     ],
     targets: [
-        .executableTarget(
-            name: "AgentAwake",
-            linkerSettings: [
-                .linkedFramework("AppKit"),
-                .linkedFramework("IOKit")
-            ]
-        ),
         .target(name: "AgentAwakeUsage"),
         .executableTarget(
             name: "agent-awake-usage",
@@ -27,6 +20,13 @@ let package = Package(
         .testTarget(
             name: "AgentAwakeUsageTests",
             dependencies: ["AgentAwakeUsage"]
+        ),
+        .executableTarget(
+            name: "AgentAwake",
+            linkerSettings: [
+                .linkedFramework("AppKit"),
+                .linkedFramework("IOKit")
+            ]
         )
     ]
 )

@@ -28,7 +28,7 @@ enum ManualSource {
         try Alias.validate(entry.workspace, field: "workspace")
         try Alias.validate(entry.machine, field: "machine")
 
-        let windows = try (entry.windows ?? []).map { window -> UsageWindow in
+        let windows = try entry.windows?.map { window -> UsageWindow in
             let used: Double
             switch (window.usedPercent, window.remainingPercent) {
             case (let value?, nil): used = value
@@ -38,7 +38,7 @@ enum ManualSource {
             guard UsageWindow.isValid(percent: used) else { throw UsageError.invalidInput("manual") }
             return UsageWindow(scope: window.scope, usedPercent: used, resetsAt: window.resetsAt)
         }
-        guard Set(windows.map(\.scope)).count == windows.count,
+        guard Set((windows ?? []).map(\.scope)).count == (windows ?? []).count,
               (entry.resets ?? []).allSatisfy({ $0.count >= 0 }),
               (entry.balances ?? []).allSatisfy({ $0.amount.isFinite && UsageBalance.isValid(unit: $0.unit) })
         else { throw UsageError.invalidInput("manual") }
@@ -49,7 +49,7 @@ enum ManualSource {
         return UsageObservation(
             provider: entry.provider, account: entry.account, workspace: entry.workspace, machine: entry.machine,
             source: .manual,
-            confidence: policy.confidence(observedAt: observedAt, windows: windows, identityVerified: false),
+            confidence: policy.confidence(observedAt: observedAt, windows: windows ?? [], identityVerified: false),
             observedAt: observedAt, windows: windows, resets: resets?.isEmpty == true && entry.resets?.isEmpty == false ? nil : resets,
             balances: entry.balances
         )

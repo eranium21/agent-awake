@@ -8,7 +8,6 @@ enum CodexBarSource {
         var usage: Usage?
         var rateWindowLabels: Labels?
         var credits: Credits?
-        var resetCredits: ResetCredits?
         var ageSeconds: Double?
     }
 
@@ -24,7 +23,7 @@ enum CodexBarSource {
         var tertiary: Window?
         var extraRateWindows: [NamedWindow]?
         var providerCost: Cost?
-        var codexResetCredits: Timestamped?
+        var codexResetCredits: ResetInventory?
         var updatedAt: Date?
         var identity: Identity?
         var dataConfidence: String?
@@ -63,12 +62,13 @@ enum CodexBarSource {
         var updatedAt: Date?
     }
 
-    private struct ResetCredits: Decodable {
-        var available: Int
-        var nextExpiresAt: Date?
-    }
-
-    private struct Timestamped: Decodable {
+    private struct ResetInventory: Decodable {
+        struct Credit: Decodable {
+            var status: String
+            var expires_at: Date?
+        }
+        var credits: [Credit]?
+        var availableCount: Int?
         var updatedAt: Date?
     }
 
@@ -103,7 +103,8 @@ enum CodexBarSource {
     ) -> UsageObservation {
         let usage = payload.usage
         let observedAt = observationTime(payload, policy: policy)
-        let windows = usage.map { self.windows($0, labels: payload.rateWindowLabels) } ?? []
+        let reported = usage.map { self.windows($0, labels: payload.rateWindowLabels) } ?? []
+        let (windows, hasConflict) = UsageWindow.resolvingConflicts(reported)
 
         var profile: UsageProfiles.Profile?
         if let identity = usage?.identity, identity.providerID == nil || identity.providerID == payload.provider {
@@ -124,14 +125,29 @@ enum CodexBarSource {
             source: .codexbar,
             confidence: policy.confidence(
                 observedAt: observedAt,
-                windows: windows,
-                identityVerified: profile != nil && usage?.dataConfidence != "estimated"
+                windows: reported,
+                identityVerified: profile != nil && !hasConflict && isReliable(payload, provider: provider)
             ),
             observedAt: observedAt,
             windows: windows,
-            resets: resets(payload, observedAt: observedAt, policy: policy),
-            balances: balances(payload, observedAt: observedAt)
+            resets: provider == .codex ? codexResets(usage, observedAt: observedAt, policy: policy) : nil,
+            balances: balances(payload, observedAt: observedAt, policy: policy)
         )
+    }
+
+    /// Only confidence values known to describe a real measurement count.
+    private static func isReliable(_ payload: Payload, provider: UsageProvider) -> Bool {
+        switch payload.usage?.dataConfidence {
+        case "exact", "percentOnly":
+            return true
+        case nil:
+            // Most CodexBar sources never state a confidence. Codex OAuth and PAT do, and omit it
+            // only when CodexBar could not decode every window.
+            let source = payload.source?.lowercased() ?? ""
+            return !(provider == .codex && (source.hasPrefix("oauth") || source.hasPrefix("pat")))
+        default:
+            return false
+        }
     }
 
     /// A cached reading can carry both a timestamp and an age. The older of the two wins.
@@ -165,7 +181,7 @@ enum CodexBarSource {
             guard extra.id.hasPrefix(prefix) else { continue }
             add(extra.window, scope: modelScope(String(extra.id.dropFirst(prefix.count))))
         }
-        return UsageWindow.resolvingConflicts(result)
+        return result
     }
 
     private static func modelScope(_ name: String) -> UsageScope? {
@@ -175,31 +191,40 @@ enum CodexBarSource {
         return nil
     }
 
-    /// Side data is refreshed separately, so it must be at least as recent as the record's timestamp.
-    private static func isCurrent(_ date: Date?, observedAt: Date?) -> Bool {
-        guard let date, let observedAt else { return false }
+    /// Side data is refreshed separately, so it must be at least as recent as the record's timestamp
+    /// and must not come from the future.
+    private static func isCurrent(_ date: Date?, observedAt: Date?, policy: FreshnessPolicy) -> Bool {
+        guard let date = policy.plausible(date), let observedAt else { return false }
         return date >= observedAt.addingTimeInterval(-FreshnessPolicy.clockSkew)
     }
 
-    private static func balances(_ payload: Payload, observedAt: Date?) -> [UsageBalance]? {
+    private static func balances(
+        _ payload: Payload, observedAt: Date?, policy: FreshnessPolicy
+    ) -> [UsageBalance]? {
         var result: [UsageBalance] = []
         if let credits = payload.credits, credits.balanceReadSucceeded != false, credits.remaining.isFinite,
-           isCurrent(credits.updatedAt, observedAt: observedAt) {
+           isCurrent(credits.updatedAt, observedAt: observedAt, policy: policy) {
             result.append(UsageBalance(kind: .usage, amount: credits.remaining, unit: "credits"))
         }
         if let cost = payload.usage?.providerCost, let balance = cost.balance, balance.isFinite,
-           isCurrent(cost.updatedAt, observedAt: observedAt), UsageBalance.isValid(unit: cost.currencyCode) {
+           isCurrent(cost.updatedAt, observedAt: observedAt, policy: policy), UsageBalance.isValid(unit: cost.currencyCode) {
             result.append(UsageBalance(kind: .usage, amount: balance, unit: cost.currencyCode))
         }
         return result.isEmpty ? nil : result
     }
 
-    private static func resets(_ payload: Payload, observedAt: Date?, policy: FreshnessPolicy) -> [UsageReset]? {
-        guard let credits = payload.resetCredits, credits.available >= 0,
-              isCurrent(payload.usage?.codexResetCredits?.updatedAt, observedAt: observedAt),
-              (credits.nextExpiresAt ?? .distantFuture) > policy.now
+    /// Codex reset credits restore every plan limit. Claude resets work differently and are never read as such.
+    private static func codexResets(_ usage: Usage?, observedAt: Date?, policy: FreshnessPolicy) -> [UsageReset]? {
+        guard let inventory = usage?.codexResetCredits, let credits = inventory.credits,
+              isCurrent(inventory.updatedAt, observedAt: observedAt, policy: policy)
         else { return nil }
-        return [UsageReset(scope: .full, count: credits.available, expiresAt: credits.nextExpiresAt)]
+        let available = credits.filter { $0.status == "available" }
+        // A count that disagrees with the list means some credits are not described.
+        guard available.count == inventory.availableCount else { return nil }
+        let usable = available.filter { ($0.expires_at ?? .distantFuture) > policy.now }
+        return Dictionary(grouping: usable, by: \.expires_at)
+            .map { UsageReset(scope: .full, count: $0.value.count, expiresAt: $0.key) }
+            .sorted { ($0.expiresAt ?? .distantFuture) < ($1.expiresAt ?? .distantFuture) }
     }
 }
 

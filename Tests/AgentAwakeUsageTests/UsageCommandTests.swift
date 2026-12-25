@@ -119,7 +119,7 @@ private let profiles = """
             extra: #","rateWindowLabels":{"primary":"Session"}"#
         )
         for input in [conflict, placeholder, unfamiliar] {
-            #expect(try observe("codexbar", input)[0].windows.isEmpty)
+            #expect(try observe("codexbar", input)[0].windows == nil)
         }
     }
 
@@ -144,25 +144,113 @@ private let profiles = """
             == [UsageBalance(kind: .usage, amount: 12.5, unit: "USD")])
     }
 
-    @Test func resetCreditsNeedACurrentInventory() throws {
-        func resets(updatedAt: String, expires: String) throws -> [UsageReset]? {
-            try observe("codexbar", codexBar(
-                provider: "codex",
-                usageExtra: #","codexResetCredits":{"credits":[],"availableCount":2,"updatedAt":"\#(updatedAt)"}"#,
-                extra: #","resetCredits":{"available":2,"nextExpiresAt":"\#(expires)"}"#
-            ))[0].resets
+    private func resets(
+        provider: String = "codex", _ credits: String, count: Int, updatedAt: String = "2030-01-01T11:58:00Z"
+    ) throws -> [UsageReset]? {
+        try observe("codexbar", codexBar(
+            provider: provider,
+            usageExtra: """
+            ,"codexResetCredits":{"credits":[\(credits)],"availableCount":\(count),"updatedAt":"\(updatedAt)"}
+            """,
+            extra: #","resetCredits":{"available":\#(count),"nextExpiresAt":"2030-01-03T00:00:00Z"}"#
+        ))[0].resets
+    }
+    private let grant = #"{"status":"available","expires_at":"2030-01-03T00:00:00Z"}"#
+    private let laterGrant = #"{"status":"available","expires_at":"2030-01-09T00:00:00Z"}"#
+
+    @Test func codexResetsKeepEachGrantsOwnExpiry() throws {
+        let redeemed = #"{"status":"redeemed","expires_at":"2030-01-03T00:00:00Z"}"#
+        #expect(try resets("\(laterGrant),\(grant),\(redeemed),\(grant)", count: 3) == [
+            UsageReset(scope: .full, count: 2, expiresAt: UsageJSON.parseDate(future)),
+            UsageReset(scope: .full, count: 1, expiresAt: UsageJSON.parseDate("2030-01-09T00:00:00Z"))
+        ])
+        #expect(try resets("", count: 0) == [])
+    }
+
+    @Test func incompleteOldOrFutureResetInventoryIsUnknown() throws {
+        #expect(try resets(grant, count: 2) == nil)
+        #expect(try resets(grant, count: 1, updatedAt: "2030-01-01T10:00:00Z") == nil)
+        #expect(try resets(grant, count: 1, updatedAt: "2030-01-01T12:05:00Z") == nil)
+    }
+
+    @Test func claudeResetIsNeverACodexFullReset() throws {
+        #expect(try resets(provider: "claude", grant, count: 1) == nil)
+    }
+
+    @Test(arguments: ["unavailable", "unknown", "estimated", "", "synthetic-new-value"])
+    func unrecognizedDataConfidenceIsNotVerified(value: String) throws {
+        let input = codexBar(usageExtra: #","dataConfidence":"\#(value)""#)
+        #expect(try observe("codexbar", input, profiles: profiles)[0].confidence == .unverified)
+    }
+
+    @Test(arguments: [("oauth", UsageConfidence.unverified), ("pat", .unverified), ("codex-cli", .verified)])
+    func codexOAuthWithoutDataConfidenceIsNotVerified(source: String, expected: UsageConfidence) throws {
+        let silent = codexBar(provider: "codex", source: source)
+        #expect(try observe("codexbar", silent, profiles: profiles)[0].confidence == expected)
+        let stated = codexBar(provider: "codex", source: source, usageExtra: #","dataConfidence":"exact""#)
+        #expect(try observe("codexbar", stated, profiles: profiles)[0].confidence == .verified)
+    }
+
+    @Test func contradictoryWindowsAreNotVerified() throws {
+        func windows(_ second: Int) -> String {
+            """
+            "primary":{"usedPercent":10,"windowMinutes":10080},"secondary":{"usedPercent":\(second),"windowMinutes":10080}
+            """
         }
-        #expect(try resets(updatedAt: "2030-01-01T11:58:00Z", expires: future)
-            == [UsageReset(scope: .full, count: 2, expiresAt: UsageJSON.parseDate(future))])
-        #expect(try resets(updatedAt: "2030-01-01T10:00:00Z", expires: future) == nil)
-        #expect(try resets(updatedAt: "2030-01-01T11:58:00Z", expires: "2030-01-01T11:59:00Z") == nil)
+        let conflict = try observe("codexbar", codexBar(windows: windows(20)), profiles: profiles)[0]
+        #expect(conflict.confidence == .unverified)
+        #expect(conflict.windows == nil)
+        let agreement = try observe("codexbar", codexBar(windows: windows(10)), profiles: profiles)[0]
+        #expect(agreement.confidence == .verified)
+        #expect(agreement.windows == [UsageWindow(scope: .weekly, usedPercent: 10)])
+    }
+
+    @Test func futureDatedBalancesAreUnknown() throws {
+        let credits = codexBar(
+            provider: "codex", extra: #","credits":{"remaining":9,"updatedAt":"2030-01-01T12:05:00Z"}"#
+        )
+        let prepaid = codexBar(usageExtra: """
+        ,"providerCost":{"currencyCode":"USD","balance":12.5,"updatedAt":"2030-01-01T12:05:00Z"}
+        """)
+        #expect(try observe("codexbar", credits)[0].balances == nil)
+        #expect(try observe("codexbar", prepaid)[0].balances == nil)
+    }
+
+    private func load(_ profiles: String...) throws {
+        let entries = profiles.map { #"{"provider":"claude",\#($0)}"# }.joined(separator: ",")
+        _ = try UsageProfiles.load(Data(#"{"version":1,"profiles":[\#(entries)]}"#.utf8))
+    }
+
+    @Test(arguments: ["email", "accountID", "organization", "plan", "via"])
+    func blankMatchFieldsAreRejected(field: String) {
+        for blank in ["", "  "] {
+            var match = ["email": "person@example.com", "accountID": "synthetic"]
+            match[field] = blank
+            let json = String(decoding: try! JSONEncoder().encode(match), as: UTF8.self)
+            #expect(throws: UsageError.arguments("Profile match fields must not be blank.")) {
+                try load(#""account":"a","match":\#(json)"#)
+            }
+        }
+    }
+
+    @Test func workspaceAliasesMustBeUnambiguous() throws {
+        func profile(_ account: String, _ workspace: String, _ match: String) -> String {
+            #""account":"\#(account)","workspace":"\#(workspace)","match":{"email":"\#(account)@example.com",\#(match)}"#
+        }
+        let one = #""organization":"Example One""#, two = #""organization":"Example Two""#
+        #expect(throws: UsageError.self) { try load(profile("a", "team", one), profile("a", "team", two)) }
+        #expect(throws: UsageError.self) { try load(profile("a", "team", one), profile("b", "team", two)) }
+        #expect(throws: UsageError.self) {
+            try load(profile("a", "home", #""plan":"Example""#), profile("b", "home", #""plan":"Example""#))
+        }
+        try load(profile("a", "team", one), profile("b", "team", one), profile("a", "home", two))
     }
 
     @Test func failedFetchIsExplicitlyUnknownAndOtherProvidersAreSkipped() throws {
         let failed = #"{"provider":"codex","source":"cli","usage":null,"error":{"code":1,"message":"synthetic"}}"#
         let result = try observe("codexbar", "[\(failed),\(codexBar(provider: "other"))]")
         #expect(result == [UsageObservation(
-            provider: .codex, source: .codexbar, confidence: .unverified, windows: []
+            provider: .codex, source: .codexbar, confidence: .unverified
         )])
         #expect(throws: UsageError.noObservation) { try observe("codexbar", codexBar(provider: "other")) }
     }
@@ -190,7 +278,7 @@ private let profiles = """
         #expect(result.windows == [
             UsageWindow(scope: .weekly, usedPercent: 41.5, resetsAt: UsageJSON.parseDate(future))
         ])
-        #expect(try observe("claude-statusline", "{}")[0].windows.isEmpty)
+        #expect(try observe("claude-statusline", "{}")[0].windows == nil)
     }
 
     private func event(_ time: String, used: Int, limit: String = "codex") -> String {
@@ -210,8 +298,8 @@ private let profiles = """
             #"{"timestamp":"2030-01-01T11:58:00Z","type":"event_msg","payload":{"type":"token_count","rate"#
         ].joined(separator: "\n")
         let result = try observe("codex-rollout", input)[0]
-        #expect(result.windows.map(\.usedPercent) == [20])
-        #expect(result.windows.map(\.scope) == [.weekly])
+        #expect(result.windows?.map(\.usedPercent) == [20])
+        #expect(result.windows?.map(\.scope) == [.weekly])
         #expect(result.observedAt == UsageJSON.parseDate("2030-01-01T11:55:00Z"))
         #expect(result.confidence == .unverified)
         #expect(result.balances == [UsageBalance(kind: .usage, amount: 0, unit: "credits")])
@@ -236,7 +324,7 @@ private let profiles = """
         let result = try observe("manual", input)[0]
         #expect(result.source == .manual)
         #expect(result.confidence == .unverified)
-        #expect(result.windows.map(\.usedPercent) == [25, 10])
+        #expect(result.windows?.map(\.usedPercent) == [25, 10])
         #expect(result.resets?.map(\.scope) == [.weekly])
         #expect(result.balances?.map(\.amount) == [5, 0])
     }
@@ -308,6 +396,112 @@ private let profiles = """
                     return Data()
                 }
             }
+        }
+    }
+}
+
+@Suite struct TransportTests {
+    private let window = #"{"scope":"weekly","usedPercent":40,"resetsAt":"2030-01-03T00:00:00Z"}"#
+
+    private func record(
+        aliases: [String] = ["account", "workspace", "machine"],
+        observedAt: String? = "2030-01-01T11:58:00Z", windows: String? = nil, _ extra: String = ""
+    ) -> String {
+        let names = aliases.map { #""\#($0)":"\#($0)-a","# }.joined()
+        let time = observedAt.map { #""observedAt":"\#($0)","# } ?? ""
+        return #"{"version":1,\#(names)\#(time)"windows":\#(windows ?? "[\(window)]")\#(extra),"provider":"codex"}"#
+    }
+
+    private func transport(_ input: String) throws -> String {
+        try run(["manual", "--input", "in", "--format", "transport"], files: ["in": input])
+    }
+
+    private func refusal(_ input: String) -> String? {
+        let error = #expect(throws: UsageError.self) { try transport(input) }
+        guard case .notTransportable(1, let reason) = error else { return nil }
+        return reason
+    }
+
+    @Test func completeRecordIsNormalized() throws {
+        let output = try transport(record(#"""
+        ,"resets":[{"scope":"full","count":1000,"expiresAt":"2030-01-03T00:00:00Z"},
+        {"scope":"full","count":1,"expiresAt":"2030-01-04T00:00:00Z"}],
+        "balances":[{"kind":"usage","amount":-1000000000,"unit":"USD"},{"kind":"promo","amount":0,"unit":"ACU"},
+        {"kind":"ondemand","amount":1.5,"unit":"Credits"}]
+        """#))
+        #expect(output == """
+        {"account":"account-a","balances":[{"amount":-1000000000,"kind":"usage","unit":"usd"},\
+        {"amount":0,"kind":"promo","unit":"acu"},{"amount":1.5,"kind":"ondemand","unit":"credits"}],\
+        "confidence":"unverified","machine":"machine-a","observedAt":"2030-01-01T11:58:00Z","provider":"codex",\
+        "resets":[{"count":1000,"expiresAt":"2030-01-03T00:00:00Z","scope":"full"},\
+        {"count":1,"expiresAt":"2030-01-04T00:00:00Z","scope":"full"}],"source":"manual","version":1,\
+        "windows":[{"resetsAt":"2030-01-03T00:00:00Z","scope":"weekly","usedPercent":40}],"workspace":"workspace-a"}
+        """)
+    }
+
+    @Test func missingRequiredFieldsAreRefused() {
+        for field in ["account", "workspace", "machine"] {
+            let others = ["account", "workspace", "machine"].filter { $0 != field }
+            #expect(refusal(record(aliases: others)) == "\(field) is unknown")
+        }
+        #expect(refusal(record(observedAt: nil)) == "observedAt is unknown")
+        #expect(refusal(record(windows: "null")) == "windows are unknown")
+        #expect(refusal(record(windows: #"[{"scope":"weekly","usedPercent":4}]"#)) == "a window has no resetsAt")
+    }
+
+    @Test func missingAndEmptyWindowsDiffer() throws {
+        let empty = record(windows: "[]"), missing = record(windows: "null")
+        #expect(try transport(empty).contains(#""windows":[]"#))
+        #expect(try observe("manual", empty)[0].windows == [])
+        #expect(try observe("manual", missing)[0].windows == nil)
+        func text(_ input: String) throws -> String {
+            try run(["manual", "--input", "in", "--format", "text"], files: ["in": input])
+        }
+        #expect(try text(empty).contains("Limits: none"))
+        #expect(try text(missing).contains("Limits: unknown"))
+    }
+
+    @Test func onlyKnownNoneBecomesAnEmptyResetList() throws {
+        #expect(try transport(record(#","resets":[{"scope":"full","count":0}]"#)).contains(#""resets":[]"#))
+        #expect(try transport(record(#","resets":[]"#)).contains(#""resets":[]"#))
+        #expect(try !transport(record()).contains("resets\":"))
+        #expect(refusal(record(#","resets":[{"scope":"full","count":1}]"#)) == "a reset has no expiresAt")
+    }
+
+    @Test(arguments: [
+        (#""resets":[{"scope":"full","count":1001,"expiresAt":"2030-01-03T00:00:00Z"}]"#,
+         "a reset count is outside 0 to 1000"),
+        (#""resets":[{"scope":"full","count":1,"expiresAt":"2030-01-03T00:00:00.1Z"},{"scope":"full","count":2,"expiresAt":"2030-01-03T00:00:00Z"}]"#,
+         "a reset grant is repeated"),
+        (#""balances":[{"kind":"usage","amount":1,"unit":"EUR"}]"#, "a balance unit is not credits, acu, or usd"),
+        (#""balances":[{"kind":"usage","amount":1000000000.5,"unit":"usd"}]"#, "a balance amount is beyond 1000000000"),
+        (#""balances":[{"kind":"usage","amount":-1000000001,"unit":"usd"}]"#, "a balance amount is beyond 1000000000"),
+        (#""balances":[{"kind":"usage","amount":1,"unit":"usd"},{"kind":"usage","amount":1,"unit":"USD"}]"#,
+         "a balance is repeated")
+    ])
+    func unrepresentableValuesAreRefusedButStayInGeneralJSON(field: String, reason: String) throws {
+        #expect(refusal(record("," + field)) == reason)
+        #expect(try observe("manual", record("," + field)).count == 1)
+    }
+
+    @Test func repeatedWindowScopesAreRefused() {
+        let window = UsageWindow(scope: .weekly, usedPercent: 1, resetsAt: now)
+        let observation = UsageObservation(
+            provider: .codex, account: "a", workspace: "w", machine: "m", source: .manual,
+            confidence: .unverified, observedAt: now, windows: [window, window]
+        )
+        #expect(throws: UsageError.notTransportable(record: 1, reason: "a window scope is repeated")) {
+            try UsageTransport.records(from: [observation])
+        }
+    }
+
+    @Test func oneBadRecordRefusesTheWholeExport() {
+        let input = "[\(codexBar()),\(codexBar(organization: "Another Team"))]"
+        #expect(throws: UsageError.notTransportable(record: 2, reason: "account is unknown")) {
+            try run(
+                ["codexbar", "--input", "in", "--profiles", "p", "--machine", "machine-a", "--format", "transport"],
+                files: ["in": input, "p": profiles]
+            )
         }
     }
 }

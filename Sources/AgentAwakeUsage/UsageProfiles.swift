@@ -29,6 +29,9 @@ struct UsageProfiles: Decodable {
             try Alias.validate(profile.account, field: "account")
             try Alias.validate(profile.workspace, field: "workspace")
             let match = profile.match
+            guard match.fields.allSatisfy({ !$0.isEmpty }) else {
+                throw UsageError.arguments("Profile match fields must not be blank.")
+            }
             guard match.email != nil || match.accountID != nil else {
                 throw UsageError.arguments("Each profile must match an email or accountID.")
             }
@@ -39,7 +42,28 @@ struct UsageProfiles: Decodable {
                 throw UsageError.arguments("A profile with a workspace must also match an organization, plan, or accountID.")
             }
         }
+        try rejectAmbiguousAliases(file.profiles)
         return file
+    }
+
+    /// One alias must never stand for two workspaces.
+    private static func rejectAmbiguousAliases(_ profiles: [Profile]) throws {
+        for (index, first) in profiles.enumerated() {
+            for second in profiles[(index + 1)...]
+            where first.provider == second.provider && first.workspace == second.workspace {
+                guard first.account != second.account else {
+                    throw UsageError.arguments("Two profiles of one provider share an account and workspace alias.")
+                }
+                guard first.workspace != nil else { continue }
+                // Several accounts can share a workspace, but only a matching organization shows that they do.
+                let organizations = [first, second].map { $0.match.organization.map(Match.normalize) }
+                guard organizations[0] != nil, organizations[0] == organizations[1] else {
+                    throw UsageError.arguments(
+                        "Profiles that share a workspace alias must match the same organization."
+                    )
+                }
+            }
+        }
     }
 
     /// Returns a profile only when exactly one fits. Several candidates are ambiguous, not a best guess.
@@ -50,6 +74,10 @@ struct UsageProfiles: Decodable {
 }
 
 extension UsageProfiles.Match {
+    var fields: [String] {
+        [email, accountID, organization, plan, via].compactMap { $0.map(Self.normalize) }
+    }
+
     /// Every field the profile names must be reported by the source and equal.
     func accepts(_ identity: Self) -> Bool {
         func fits(_ expected: String?, _ actual: String?) -> Bool {
@@ -64,7 +92,7 @@ extension UsageProfiles.Match {
             && fits(via, identity.via)
     }
 
-    private static func normalize(_ value: String) -> String {
+    static func normalize(_ value: String) -> String {
         value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     }
 }

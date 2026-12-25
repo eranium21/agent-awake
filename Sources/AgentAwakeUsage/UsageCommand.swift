@@ -15,7 +15,9 @@ public enum UsageCommand {
 
     Options:
       --input <file|->      Input file, or - for standard input (required)
-      --format <json|text>  json prints one version 1 object per line (default: json)
+      --format <json|text|transport>
+                            json prints one version 1 object per line (default)
+                            transport is a strict subset of json that refuses incomplete records
       --max-age <minutes>   Age after which a reading is stale (default: 15)
       --profiles <file>     codexbar only: private file that maps identities to aliases
       --machine <alias>     Opaque machine alias (not for manual)
@@ -49,8 +51,8 @@ public enum UsageCommand {
             throw UsageError.arguments("--input is required. Run with --help for usage.")
         }
         let format = options["--format"] ?? "json"
-        guard format == "json" || format == "text" else {
-            throw UsageError.arguments("--format must be json or text.")
+        guard ["json", "text", "transport"].contains(format) else {
+            throw UsageError.arguments("--format must be json, text, or transport.")
         }
         guard let minutes = Double(options["--max-age"] ?? "15"), minutes.isFinite, minutes > 0 else {
             throw UsageError.arguments("--max-age must be a positive number of minutes.")
@@ -81,9 +83,14 @@ public enum UsageCommand {
         }
         guard !observations.isEmpty else { throw UsageError.noObservation }
 
-        return format == "json"
-            ? try UsageJSON.export(observations)
-            : observations.map { UsageText.render($0, collectedAt: now) }.joined(separator: "\n\n")
+        switch format {
+        case "text":
+            return observations.map { UsageText.render($0, collectedAt: now) }.joined(separator: "\n\n")
+        case "transport":
+            return try UsageJSON.export(UsageTransport.records(from: observations))
+        default:
+            return try UsageJSON.export(observations)
+        }
     }
 
     private static func parse(_ arguments: ArraySlice<String>, allowed: Set<String>) throws -> [String: String] {
@@ -113,8 +120,13 @@ enum UsageText {
             "Observed: \(observation.observedAt.map(UsageJSON.string) ?? "unknown")",
             "Collected: \(UsageJSON.string(collectedAt))"
         ]
-        if observation.windows.isEmpty { lines.append("Limits: unknown") }
-        for window in observation.windows {
+        /// An empty list is a fact. A missing one is not.
+        func summarize(_ title: String, _ isEmpty: Bool?) {
+            guard isEmpty != false else { return }
+            lines.append("\(title): \(isEmpty == nil ? "unknown" : "none")")
+        }
+        summarize("Limits", observation.windows?.isEmpty)
+        for window in observation.windows ?? [] {
             let reset = window.resetsAt.map(UsageJSON.string) ?? "unknown"
             lines.append(
                 "\(window.scope.rawValue.capitalized): \(number(window.usedPercent))% used, "
@@ -123,13 +135,13 @@ enum UsageText {
         }
         for reset in observation.resets ?? [] {
             let expiry = reset.expiresAt.map(UsageJSON.string) ?? "unknown"
-            lines.append("Resets available (\(reset.scope.rawValue)): \(reset.count), next expiry \(expiry)")
+            lines.append("Resets available (\(reset.scope.rawValue)): \(reset.count), expires \(expiry)")
         }
-        if observation.resets == nil { lines.append("Resets available: unknown") }
+        summarize("Resets available", observation.resets?.isEmpty)
         for balance in observation.balances ?? [] {
             lines.append("Balance (\(balance.kind.rawValue)): \(number(balance.amount)) \(balance.unit)")
         }
-        if observation.balances == nil { lines.append("Balance: unknown") }
+        summarize("Balance", observation.balances?.isEmpty)
         return lines.joined(separator: "\n")
     }
 
