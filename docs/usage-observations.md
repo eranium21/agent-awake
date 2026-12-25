@@ -48,9 +48,9 @@ The output is JSON Lines: one object per observation. A single observation is th
 
 `--format transport` prints the same version 1 JSON Lines, restricted for consumers that need complete records:
 
-- `account`, `workspace`, `machine`, `observedAt`, and `windows` are required. `windows` can be empty only when there are known to be none.
-- Every window has `resetsAt`, and each scope appears once.
-- Every reset has `expiresAt` and a `count` from 0 to 1000. Each pair of `scope` and `expiresAt` appears once.
+- `account`, `workspace`, `machine`, and `observedAt` are required, along with at least one of `windows`, `resets`, or `balances`. A field that is unknown stays missing. It never becomes an empty array.
+- Every window has `resetsAt` and a `usedPercent` from 0 to 100, and each scope appears once. Overage above 100 is refused, not capped. Use `json` to keep it.
+- Every reset has `expiresAt` and a `count` from 0 to 1000. Each pair of `scope` and `expiresAt` appears once, with at most 32 entries.
 - A reset with count zero and no expiry is left out, so known "no resets" becomes `"resets":[]`. Unknown resets stay missing.
 - Balance units are lowercase `credits`, `acu`, or `usd`. Amounts are signed, up to 1,000,000,000 either way. Each pair of `kind` and `unit` appears once.
 
@@ -102,7 +102,7 @@ CodexBar output contains real identities. A profiles file maps them to aliases, 
 
 Within one provider, each pair of `account` and `workspace` aliases must be unique. Different accounts can share a workspace alias only if both profiles match the same `organization`.
 
-Aliases are 1-24 lowercase letters, digits, or hyphens. This rejects emails and paths, but the tool cannot tell whether an alias is a real name, so choose neutral ones.
+Aliases are 1-24 lowercase letters, digits, or hyphens. This rejects emails and paths. Values that look like credentials are also rejected: known prefixes such as `sk-`, and unbroken runs of 16 or more characters that mix letters and digits. The tool cannot tell whether an alias is a real name, so choose neutral ones.
 
 ## Manual input
 

@@ -81,7 +81,7 @@ public enum UsageError: Error, Equatable, CustomStringConvertible {
         case .invalidInput(let kind):
             return "The \(kind) input is not in a supported format."
         case .invalidAlias(let field):
-            return "Invalid \(field) alias: use 1-24 lowercase letters, digits, or hyphens, starting with a letter or digit."
+            return "Invalid \(field) alias: use 1-24 lowercase letters, digits, or hyphens, starting with a letter or digit, and nothing that looks like a credential."
         case .noObservation:
             return "The input contains no Claude or Codex usage observation."
         case .notTransportable(let record, let reason):
@@ -99,7 +99,16 @@ enum Alias {
             && value.utf8.allSatisfy { byte in
                 (97...122).contains(byte) || (48...57).contains(byte) || byte == 45
             }
-        guard isValid else { throw UsageError.invalidAlias(field: field) }
+        guard isValid, !looksLikeCredential(value) else { throw UsageError.invalidAlias(field: field) }
+    }
+
+    /// Catches a key pasted by mistake: a known prefix, or a long unbroken mix of letters and digits.
+    private static func looksLikeCredential(_ value: String) -> Bool {
+        let prefixes = ["sk-", "pk-", "rk-", "xox", "ghp-", "github-pat", "glpat-", "akia", "aiza", "eyj"]
+        return prefixes.contains { value.hasPrefix($0) }
+            || value.split(separator: "-").contains { part in
+                part.count >= 16 && part.contains(where: \.isNumber) && part.contains(where: \.isLetter)
+            }
     }
 }
 

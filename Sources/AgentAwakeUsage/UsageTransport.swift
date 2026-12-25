@@ -6,6 +6,7 @@ enum UsageTransport {
     static let units: Set<String> = ["credits", "acu", "usd"]
     static let maximumAmount = 1e9
     static let resetCounts = 0...1000
+    static let maximumGrants = 32
 
     static func records(from observations: [UsageObservation]) throws -> [UsageObservation] {
         try observations.enumerated().map { try record(from: $1, number: $0 + 1) }
@@ -23,16 +24,21 @@ enum UsageTransport {
         try require(observation.workspace != nil, "workspace is unknown")
         try require(observation.machine != nil, "machine is unknown")
         try require(observation.observedAt != nil, "observedAt is unknown")
-        try require(observation.windows != nil, "windows are unknown")
+        try require(
+            observation.windows != nil || observation.resets != nil || observation.balances != nil,
+            "windows, resets, and balances are all unknown"
+        )
 
         let windows = observation.windows ?? []
         try require(windows.allSatisfy { $0.resetsAt != nil }, "a window has no resetsAt")
+        try require(windows.allSatisfy { (0...100).contains($0.usedPercent) }, "a usedPercent is outside 0 to 100")
         try requireUnique(windows.map(\.scope.rawValue), "a window scope is repeated")
 
         // Zero resets have nothing to expire. Leaving them out keeps the list complete.
         let resets = observation.resets?.filter { $0.count != 0 || $0.expiresAt != nil }
         try require((resets ?? []).allSatisfy { $0.expiresAt != nil }, "a reset has no expiresAt")
         try require((resets ?? []).allSatisfy { resetCounts.contains($0.count) }, "a reset count is outside 0 to 1000")
+        try require((resets ?? []).count <= maximumGrants, "there are more than 32 reset grants")
         try requireUnique(
             // Compared as exported, because the export has whole seconds.
             (resets ?? []).map { "\($0.scope.rawValue) \($0.expiresAt.map(UsageJSON.string) ?? "")" },

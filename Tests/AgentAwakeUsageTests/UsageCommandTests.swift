@@ -445,13 +445,16 @@ private let profiles = """
             #expect(refusal(record(aliases: others)) == "\(field) is unknown")
         }
         #expect(refusal(record(observedAt: nil)) == "observedAt is unknown")
-        #expect(refusal(record(windows: "null")) == "windows are unknown")
+        #expect(refusal(record(windows: "null")) == "windows, resets, and balances are all unknown")
         #expect(refusal(record(windows: #"[{"scope":"weekly","usedPercent":4}]"#)) == "a window has no resetsAt")
     }
 
     @Test func missingAndEmptyWindowsDiffer() throws {
         let empty = record(windows: "[]"), missing = record(windows: "null")
         #expect(try transport(empty).contains(#""windows":[]"#))
+        for known in [#","resets":[]"#, #","balances":[{"kind":"usage","amount":0,"unit":"usd"}]"#] {
+            #expect(try !transport(record(windows: "null", known)).contains("windows"))
+        }
         #expect(try observe("manual", empty)[0].windows == [])
         #expect(try observe("manual", missing)[0].windows == nil)
         func text(_ input: String) throws -> String {
@@ -482,6 +485,51 @@ private let profiles = """
     func unrepresentableValuesAreRefusedButStayInGeneralJSON(field: String, reason: String) throws {
         #expect(refusal(record("," + field)) == reason)
         #expect(try observe("manual", record("," + field)).count == 1)
+    }
+
+    @Test func overageIsRefusedButStaysInGeneralJSON() throws {
+        func windows(_ used: String) -> String {
+            record(windows: #"[{"scope":"weekly","usedPercent":\#(used),"resetsAt":"2030-01-03T00:00:00Z"}]"#)
+        }
+        #expect(try transport(windows("100")).contains(#""usedPercent":100}"#))
+        for used in ["100.01", "111"] {
+            #expect(refusal(windows(used)) == "a usedPercent is outside 0 to 100")
+        }
+        #expect(try observe("manual", windows("111"))[0].windows?.map(\.usedPercent) == [111])
+    }
+
+    @Test func atMost32GrantsAreExported() throws {
+        func grants(_ count: Int) -> String {
+            let list = (0..<count).map {
+                #"{"scope":"full","count":1,"expiresAt":"2030-01-03T00:00:\#($0 + 10)Z"}"#
+            }
+            return record(#","resets":[\#(list.joined(separator: ","))]"#)
+        }
+        #expect(try transport(grants(32)).components(separatedBy: "expiresAt").count == 33)
+        #expect(refusal(grants(33)) == "there are more than 32 reset grants")
+        #expect(try observe("manual", grants(33))[0].resets?.count == 33)
+    }
+
+    @Test(arguments: ["sk-synthetic", "pk-synthetic", "xoxb-synthetic", "akiasynthetic", "abcdef0123456789"])
+    func credentialLikeAliasesAreRejectedEverywhere(alias: String) {
+        for field in ["account", "workspace", "machine"] {
+            #expect(throws: UsageError.invalidAlias(field: field)) {
+                try observe("manual", #"{"version":1,"provider":"codex","\#(field)":"\#(alias)"}"#)
+            }
+            #expect(throws: UsageError.invalidAlias(field: field)) {
+                try observe("codex-rollout", "", ["--\(field)", alias])
+            }
+        }
+        #expect(throws: UsageError.invalidAlias(field: "account")) {
+            try UsageProfiles.load(Data("""
+            {"version":1,"profiles":[{"provider":"claude","account":"\(alias)","match":{"accountID":"synthetic"}}]}
+            """.utf8))
+        }
+    }
+
+    @Test(arguments: ["sketch", "desk-1", "workspace-personal", "machine-a", "engineeringworkspace"])
+    func ordinaryAliasesAreAccepted(alias: String) throws {
+        try Alias.validate(alias, field: "account")
     }
 
     @Test func repeatedWindowScopesAreRefused() {

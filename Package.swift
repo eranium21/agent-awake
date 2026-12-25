@@ -8,19 +8,9 @@ let package = Package(
         .macOS(.v13)
     ],
     products: [
-        .executable(name: "agent-awake-usage", targets: ["agent-awake-usage"]),
         .executable(name: "AgentAwake", targets: ["AgentAwake"])
     ],
     targets: [
-        .target(name: "AgentAwakeUsage"),
-        .executableTarget(
-            name: "agent-awake-usage",
-            dependencies: ["AgentAwakeUsage"]
-        ),
-        .testTarget(
-            name: "AgentAwakeUsageTests",
-            dependencies: ["AgentAwakeUsage"]
-        ),
         .executableTarget(
             name: "AgentAwake",
             linkerSettings: [
@@ -30,3 +20,11 @@ let package = Package(
         )
     ]
 )
+
+// Usage observations: a separate command line tool that the app does not depend on.
+package.products.append(.executable(name: "agent-awake-usage", targets: ["agent-awake-usage"]))
+package.targets += [
+    .target(name: "AgentAwakeUsage"),
+    .executableTarget(name: "agent-awake-usage", dependencies: ["AgentAwakeUsage"]),
+    .testTarget(name: "AgentAwakeUsageTests", dependencies: ["AgentAwakeUsage"])
+]
