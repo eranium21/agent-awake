@@ -15,6 +15,7 @@ It is built for the practical problem of leaving agents to work while you step a
 - **Closed-lid safety timer** always uses a timer. If no timer is selected, it falls back to 30 minutes and also installs a privileged restore timer.
 - **Restore on quit** releases app-held power assertions and attempts to restore normal sleep settings when the app exits.
 - **Power status summary** shows whether Agent Awake is holding system or display sleep assertions, and warns if another app such as Caffeine is still active.
+- **Usage observations (opt-in CLI)** turns saved Claude and Codex usage output into a privacy-preserving JSON record with explicit confidence. See [Usage observations](docs/usage-observations.md).
 - **Custom menu bar icon** uses a macOS template image so it renders correctly in light and dark menu bars.
 - **Native Swift app** with no runtime dependencies beyond macOS system tools.
 
@@ -73,6 +74,16 @@ Agent Awake is a menu bar app. It does not open a normal window. Look for the bo
 
 This repository currently ships source code only. Public signed and notarized release builds are on the roadmap.
 
+## Usage Observations
+
+`agent-awake-usage` is a separate command line tool. The menu bar app never runs it, and it does nothing unless you give it a file:
+
+```bash
+swift run agent-awake-usage codexbar --input saved-usage.json --format text
+```
+
+It reads saved local output only. It does not contact providers, prompt a model, or read credentials or cookies. Sources, account matching, and the JSON format are documented in [docs/usage-observations.md](docs/usage-observations.md).
+
 ## Icons
 
 ![Agent Awake app icon](Resources/AppIcon.iconset/icon_128x128.png)
@@ -97,6 +108,7 @@ Resources/AppIcon.iconset/
 Useful local commands:
 
 ```bash
+swift test
 swift build -c release
 scripts/build-app.sh
 plutil -lint Info.plist
