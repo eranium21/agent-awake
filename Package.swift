@@ -20,3 +20,11 @@ let package = Package(
         )
     ]
 )
+
+// Usage observations: a separate command line tool that the app does not depend on.
+package.products.append(.executable(name: "agent-awake-usage", targets: ["agent-awake-usage"]))
+package.targets += [
+    .target(name: "AgentAwakeUsage"),
+    .executableTarget(name: "agent-awake-usage", dependencies: ["AgentAwakeUsage"]),
+    .testTarget(name: "AgentAwakeUsageTests", dependencies: ["AgentAwakeUsage"])
+]
